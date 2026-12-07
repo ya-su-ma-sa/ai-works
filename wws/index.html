@@ -53,6 +53,18 @@
   <label>次のキーワード<textarea id="noteNext" placeholder="発見から生まれた、次のスキャン候補"></textarea></label>
 </div>
 
+<div class="panel" id="diffPanel" style="margin-top:16px;">
+  <h2 style="font-size:16px;margin:0 0 4px;">差異の抽出（AI補助）</h2>
+  <div class="sub">「差異抽出プロンプトをコピー」してAI（Claude／Copilot／ORCAなど）に貼ると、国別カードから共通点・相違点・孤立視点・逆転視点を抽出する指示文が取れます。返ってきた内容を下の欄に貼り戻してください。</div>
+  <div class="row" style="margin-top:8px;">
+    <button id="diffPromptBtn" class="secondary">差異抽出プロンプトをコピー</button>
+  </div>
+  <label>共通点<textarea id="diffCommon" placeholder="複数国で共通する見方"></textarea></label>
+  <label>相違点<textarea id="diffDiff" placeholder="国によって分かれる見方"></textarea></label>
+  <label>孤立視点<textarea id="diffIsolated" placeholder="その国だけの見方"></textarea></label>
+  <label>逆転視点<textarea id="diffReversed" placeholder="危機と機会のように評価が逆転している見方"></textarea></label>
+</div>
+
 <footer>WWS mini — ai-works 試作版。データは localStorage にのみ保存され、外部送信はしません。</footer>
 
 <script>
@@ -70,17 +82,18 @@ const REGIONS = [
 ];
 const grid = document.getElementById("grid");
 const keywordEl = document.getElementById("keyword");
-let state = { keyword: "", cards: {}, notes: { insight: "", hypothesis: "", unease: "", next: "" } };
+const emptyNotes = () => ({ insight: "", hypothesis: "", unease: "", next: "", diffCommon: "", diffDiff: "", diffIsolated: "", diffReversed: "" });
+let state = { keyword: "", cards: {}, notes: emptyNotes() };
 
 function storageKey() { return "wws:" + (state.keyword || ""); }
 function save() {
   try { localStorage.setItem(storageKey(), JSON.stringify({ cards: state.cards, notes: state.notes })); } catch (e) {}
 }
 function load() {
-  state.cards = {}; state.notes = { insight: "", hypothesis: "", unease: "", next: "" };
+  state.cards = {}; state.notes = emptyNotes();
   try {
     const raw = JSON.parse(localStorage.getItem(storageKey()) || "null");
-    if (raw && raw.cards) { state.cards = raw.cards; if (raw.notes) state.notes = raw.notes; }
+    if (raw && raw.cards) { state.cards = raw.cards; if (raw.notes) state.notes = { ...emptyNotes(), ...raw.notes }; }
     else if (raw) { state.cards = raw; } // 旧形式（カードのみ）
   } catch (e) {}
 }
@@ -120,14 +133,40 @@ function render() {
     grid.appendChild(card);
   });
 }
+const NOTE_FIELDS = [
+  ["noteInsight", "insight"], ["noteHypothesis", "hypothesis"], ["noteUnease", "unease"], ["noteNext", "next"],
+  ["diffCommon", "diffCommon"], ["diffDiff", "diffDiff"], ["diffIsolated", "diffIsolated"], ["diffReversed", "diffReversed"]
+];
 function renderNotes() {
-  document.getElementById("noteInsight").value = state.notes.insight || "";
-  document.getElementById("noteHypothesis").value = state.notes.hypothesis || "";
-  document.getElementById("noteUnease").value = state.notes.unease || "";
-  document.getElementById("noteNext").value = state.notes.next || "";
+  NOTE_FIELDS.forEach(([id, key]) => { document.getElementById(id).value = state.notes[key] || ""; });
 }
-[["noteInsight", "insight"], ["noteHypothesis", "hypothesis"], ["noteUnease", "unease"], ["noteNext", "next"]].forEach(([id, key]) => {
+NOTE_FIELDS.forEach(([id, key]) => {
   document.getElementById(id).addEventListener("input", e => { state.notes[key] = e.target.value; save(); });
+});
+function buildDiffPrompt() {
+  let out = "あなたはWWS（World Word Scanner）の差異抽出を担当します。\n";
+  out += "キーワード「" + state.keyword + "」について、各言語圏の観測カードが下にあります。\n";
+  out += "記事の要約はしないでください。観測された言葉と捉え方の「違い」だけを抽出してください。\n\n";
+  REGIONS.forEach(r => {
+    const c = state.cards[r.id];
+    if (!c || (!c.words && !c.view && !c.premise)) return;
+    out += "【" + r.name + "】温度感：" + (c.temp || "中") + "\n";
+    if (c.local) out += "現地語：" + c.local + "\n";
+    if (c.words) out += "頻出ワード：" + c.words.replace(/\n/g, "、") + "\n";
+    if (c.view) out += "捉え方：" + c.view.replace(/\n/g, " ") + "\n";
+    if (c.premise) out += "見えない前提：" + c.premise.replace(/\n/g, " ") + "\n";
+    out += "\n";
+  });
+  out += "次の4項目で出力してください。各項目は箇条書きで、根拠となる国名を添えてください。カードに無い情報は推測で補わないでください。\n";
+  out += "## 共通点\n## 相違点\n## 孤立視点（その国だけの見方）\n## 逆転視点（危機と機会のように評価が逆転している見方）\n";
+  return out;
+}
+document.getElementById("diffPromptBtn").addEventListener("click", async () => {
+  if (!keywordEl.value.trim()) { alert("キーワードを入力してください"); return; }
+  state.keyword = keywordEl.value.trim();
+  const text = buildDiffPrompt();
+  try { await navigator.clipboard.writeText(text); alert("差異抽出プロンプトをコピーしました。AIに貼ってください"); }
+  catch (e) { prompt("コピーできない場合は手動でコピーしてください", text); }
 });
 function buildSummary() {
   let out = "# WWSスキャン：" + state.keyword + "\n\n";
@@ -146,6 +185,13 @@ function buildSummary() {
   out += "- 仮説：" + (state.notes.hypothesis || "") + "\n";
   out += "- 違和感：" + (state.notes.unease || "") + "\n";
   out += "- 次のキーワード：" + (state.notes.next || "") + "\n";
+  if (state.notes.diffCommon || state.notes.diffDiff || state.notes.diffIsolated || state.notes.diffReversed) {
+    out += "\n## 差異の抽出（AI補助）\n";
+    if (state.notes.diffCommon) out += "- 共通点：" + state.notes.diffCommon.replace(/\n/g, " ") + "\n";
+    if (state.notes.diffDiff) out += "- 相違点：" + state.notes.diffDiff.replace(/\n/g, " ") + "\n";
+    if (state.notes.diffIsolated) out += "- 孤立視点：" + state.notes.diffIsolated.replace(/\n/g, " ") + "\n";
+    if (state.notes.diffReversed) out += "- 逆転視点：" + state.notes.diffReversed.replace(/\n/g, " ") + "\n";
+  }
   return out;
 }
 document.getElementById("scanBtn").addEventListener("click", () => {
@@ -164,7 +210,7 @@ document.getElementById("clearBtn").addEventListener("click", () => {
   if (!confirm("このキーワードの記録を消しますか？")) return;
   state.keyword = keywordEl.value.trim();
   try { localStorage.removeItem(storageKey()); } catch (e) {}
-  state.cards = {}; state.notes = { insight: "", hypothesis: "", unease: "", next: "" };
+  state.cards = {}; state.notes = emptyNotes();
   render(); renderNotes();
 });
 keywordEl.addEventListener("keydown", e => { if (e.key === "Enter") document.getElementById("scanBtn").click(); });
