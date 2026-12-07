@@ -22,6 +22,8 @@
   .card input[type="text"], .card textarea, .card select { width: 100%; padding: 7px; font-size: 14px; border: 1px solid #bbb; border-radius: 6px; margin-top: 3px; }
   .card textarea { min-height: 54px; resize: vertical; }
   .newslink { display: inline-block; margin-top: 6px; font-size: 13px; }
+  .panel textarea { width: 100%; padding: 7px; font-size: 14px; border: 1px solid #bbb; border-radius: 6px; margin-top: 3px; min-height: 44px; resize: vertical; }
+  .panel label { display: block; font-size: 12px; color: #555; margin-top: 8px; }
   footer { max-width: 960px; margin: 16px auto 0; color: #888; font-size: 12px; }
 </style>
 </head>
@@ -43,6 +45,14 @@
 
 <div class="grid" id="grid"></div>
 
+<div class="panel" id="notesPanel" style="margin-top:16px;">
+  <h2 style="font-size:16px;margin:0 0 4px;">発見メモ（WWSの肝）</h2>
+  <label>気付き<textarea id="noteInsight" placeholder="国ごとの違いで気付いたこと"></textarea></label>
+  <label>仮説<textarea id="noteHypothesis" placeholder="なぜその違いが出るのかの仮説"></textarea></label>
+  <label>違和感<textarea id="noteUnease" placeholder="説明しきれない引っかかり"></textarea></label>
+  <label>次のキーワード<textarea id="noteNext" placeholder="発見から生まれた、次のスキャン候補"></textarea></label>
+</div>
+
 <footer>WWS mini — ai-works 試作版。データは localStorage にのみ保存され、外部送信はしません。</footer>
 
 <script>
@@ -53,16 +63,26 @@ const REGIONS = [
   { id: "pt", name: "ポルトガル語圏（ブラジル）", hl: "pt-BR", gl: "BR", ceid: "BR:pt-419" },
   { id: "es", name: "スペイン語圏", hl: "es", gl: "ES", ceid: "ES:es" },
   { id: "zh", name: "中国語圏（台湾）", hl: "zh-TW", gl: "TW", ceid: "TW:zh-Hant" },
-  { id: "ko", name: "韓国語圏", hl: "ko", gl: "KR", ceid: "KR:ko" }
+  { id: "ko", name: "韓国語圏", hl: "ko", gl: "KR", ceid: "KR:ko" },
+  { id: "ru", name: "ロシア語圏", hl: "ru", gl: "RU", ceid: "RU:ru" },
+  { id: "ar", name: "アラビア語圏（エジプト）", hl: "ar", gl: "EG", ceid: "EG:ar" },
+  { id: "hi", name: "ヒンディー語圏（インド）", hl: "hi", gl: "IN", ceid: "IN:hi" }
 ];
 const grid = document.getElementById("grid");
 const keywordEl = document.getElementById("keyword");
-let state = { keyword: "", cards: {} };
+let state = { keyword: "", cards: {}, notes: { insight: "", hypothesis: "", unease: "", next: "" } };
 
 function storageKey() { return "wws:" + (state.keyword || ""); }
-function save() { try { localStorage.setItem(storageKey(), JSON.stringify(state.cards)); } catch (e) {} }
+function save() {
+  try { localStorage.setItem(storageKey(), JSON.stringify({ cards: state.cards, notes: state.notes })); } catch (e) {}
+}
 function load() {
-  try { state.cards = JSON.parse(localStorage.getItem(storageKey()) || "{}"); } catch (e) { state.cards = {}; }
+  state.cards = {}; state.notes = { insight: "", hypothesis: "", unease: "", next: "" };
+  try {
+    const raw = JSON.parse(localStorage.getItem(storageKey()) || "null");
+    if (raw && raw.cards) { state.cards = raw.cards; if (raw.notes) state.notes = raw.notes; }
+    else if (raw) { state.cards = raw; } // 旧形式（カードのみ）
+  } catch (e) {}
 }
 function newsUrl(region, q) {
   return "https://news.google.com/search?q=" + encodeURIComponent(q) +
@@ -71,7 +91,7 @@ function newsUrl(region, q) {
 function render() {
   grid.innerHTML = "";
   REGIONS.forEach(r => {
-    const c = state.cards[r.id] || { local: "", words: "", view: "", temp: "中" };
+    const c = state.cards[r.id] || { local: "", words: "", view: "", premise: "", temp: "中" };
     const card = document.createElement("div");
     card.className = "card";
     card.innerHTML =
@@ -80,7 +100,8 @@ function render() {
       '<a class="newslink" target="_blank" rel="noopener">この言語圏のニュースを開く →</a>' +
       '<label>頻出ワード・特徴語<textarea data-f="words" placeholder="拾った言葉を並べる"></textarea></label>' +
       '<label>捉え方・論点<textarea data-f="view" placeholder="何が問題とされているか"></textarea></label>' +
-      '<label>温度感（関心の強さ）<select data-f="temp"><option>高</option><option>中</option><option>低</option></select></label>';
+      '<label>見えない前提<textarea data-f="premise" placeholder="その捉え方の奥にある前提（例：暑さはインフラ問題である）"></textarea></label>' +
+      '<label>温度感（関心の強さ）<select data-f="temp"><option>高</option><option>中</option><option>低</option><option>無関心</option></select></label>';
     const link = card.querySelector(".newslink");
     const updateLink = () => {
       const q = (state.cards[r.id]?.local || "").trim() || state.keyword;
@@ -90,7 +111,7 @@ function render() {
       const f = el.getAttribute("data-f");
       el.value = c[f] ?? "";
       el.addEventListener("input", () => {
-        state.cards[r.id] = state.cards[r.id] || { local: "", words: "", view: "", temp: "中" };
+        state.cards[r.id] = state.cards[r.id] || { local: "", words: "", view: "", premise: "", temp: "中" };
         state.cards[r.id][f] = el.value;
         save(); updateLink();
       });
@@ -99,25 +120,41 @@ function render() {
     grid.appendChild(card);
   });
 }
+function renderNotes() {
+  document.getElementById("noteInsight").value = state.notes.insight || "";
+  document.getElementById("noteHypothesis").value = state.notes.hypothesis || "";
+  document.getElementById("noteUnease").value = state.notes.unease || "";
+  document.getElementById("noteNext").value = state.notes.next || "";
+}
+[["noteInsight", "insight"], ["noteHypothesis", "hypothesis"], ["noteUnease", "unease"], ["noteNext", "next"]].forEach(([id, key]) => {
+  document.getElementById(id).addEventListener("input", e => { state.notes[key] = e.target.value; save(); });
+});
 function buildSummary() {
   let out = "# WWSスキャン：" + state.keyword + "\n\n";
   REGIONS.forEach(r => {
     const c = state.cards[r.id];
-    if (!c || (!c.words && !c.view && !c.local)) return;
+    if (!c || (!c.words && !c.view && !c.local && !c.premise)) return;
     out += "## " + r.name + "（温度感：" + (c.temp || "中") + "）\n";
     if (c.local) out += "- 現地語：" + c.local + "\n";
     if (c.words) out += "- 頻出ワード：" + c.words.replace(/\n/g, "、") + "\n";
     if (c.view) out += "- 捉え方：" + c.view.replace(/\n/g, " ") + "\n";
+    if (c.premise) out += "- 見えない前提：" + c.premise.replace(/\n/g, " ") + "\n";
     out += "\n";
   });
-  out += "## 違いの発見\n- （国ごとに注目する言葉・問題の捉え方がどう違うか）\n";
+  out += "## 違いの発見\n";
+  out += "- 気付き：" + (state.notes.insight || "") + "\n";
+  out += "- 仮説：" + (state.notes.hypothesis || "") + "\n";
+  out += "- 違和感：" + (state.notes.unease || "") + "\n";
+  out += "- 次のキーワード：" + (state.notes.next || "") + "\n";
   return out;
 }
 document.getElementById("scanBtn").addEventListener("click", () => {
+  if (!keywordEl.value.trim()) { alert("キーワードを入力してください"); return; }
   state.keyword = keywordEl.value.trim();
-  load(); render();
+  load(); render(); renderNotes();
 });
 document.getElementById("copyBtn").addEventListener("click", async () => {
+  if (!keywordEl.value.trim()) { alert("キーワードを入力してください"); return; }
   state.keyword = keywordEl.value.trim();
   const text = buildSummary();
   try { await navigator.clipboard.writeText(text); alert("まとめをコピーしました"); }
@@ -127,10 +164,11 @@ document.getElementById("clearBtn").addEventListener("click", () => {
   if (!confirm("このキーワードの記録を消しますか？")) return;
   state.keyword = keywordEl.value.trim();
   try { localStorage.removeItem(storageKey()); } catch (e) {}
-  state.cards = {}; render();
+  state.cards = {}; state.notes = { insight: "", hypothesis: "", unease: "", next: "" };
+  render(); renderNotes();
 });
 keywordEl.addEventListener("keydown", e => { if (e.key === "Enter") document.getElementById("scanBtn").click(); });
-render();
+render(); renderNotes();
 </script>
 </body>
 </html>
