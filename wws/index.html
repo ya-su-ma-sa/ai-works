@@ -1,0 +1,136 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>WWS — World Word Scanner（試作）</title>
+<style>
+  * { box-sizing: border-box; }
+  body { font-family: "Hiragino Kaku Gothic ProN", "Yu Gothic", sans-serif; margin: 0; padding: 16px; background: #f6f7f9; color: #222; }
+  header { max-width: 960px; margin: 0 auto 12px; }
+  h1 { font-size: 22px; margin: 4px 0; }
+  .sub { color: #666; font-size: 13px; }
+  .panel { max-width: 960px; margin: 0 auto 16px; background: #fff; border: 1px solid #ddd; border-radius: 10px; padding: 14px; }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  input[type="text"] { flex: 1; min-width: 200px; padding: 9px; font-size: 16px; border: 1px solid #bbb; border-radius: 6px; }
+  button { padding: 9px 14px; font-size: 14px; border: 0; border-radius: 6px; background: #2456a6; color: #fff; cursor: pointer; }
+  button.secondary { background: #e8ebef; color: #222; }
+  .grid { max-width: 960px; margin: 0 auto; display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 12px; }
+  .card { background: #fff; border: 1px solid #ddd; border-radius: 10px; padding: 12px; }
+  .card h2 { font-size: 16px; margin: 0 0 6px; }
+  .card label { display: block; font-size: 12px; color: #555; margin-top: 8px; }
+  .card input[type="text"], .card textarea, .card select { width: 100%; padding: 7px; font-size: 14px; border: 1px solid #bbb; border-radius: 6px; margin-top: 3px; }
+  .card textarea { min-height: 54px; resize: vertical; }
+  .newslink { display: inline-block; margin-top: 6px; font-size: 13px; }
+  footer { max-width: 960px; margin: 16px auto 0; color: #888; font-size: 12px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>WWS — World Word Scanner（試作）</h1>
+  <div class="sub">日本語キーワードを入口に、各言語圏の報道の「言葉と捉え方の違い」を見えるようにする装置。情報収集ではなく、認識の違いの発見が目的。</div>
+</header>
+
+<div class="panel">
+  <div class="row">
+    <input type="text" id="keyword" placeholder="日本語キーワード（例：猛暑）">
+    <button id="scanBtn">スキャン表を作る</button>
+    <button id="copyBtn" class="secondary">まとめをコピー</button>
+    <button id="clearBtn" class="secondary">消去</button>
+  </div>
+  <div class="sub" style="margin-top:8px;">使い方：キーワードを入れてスキャン表を作る → 各言語圏の「現地語キーワード」を入れる（空なら日本語のまま検索）→ ニュースリンクを開いて拾った言葉・論点をカードに記録 → 「まとめをコピー」でMarkdown形式の比較まとめが取れます。記録はこのブラウザに自動保存されます。</div>
+</div>
+
+<div class="grid" id="grid"></div>
+
+<footer>WWS mini — ai-works 試作版。データは localStorage にのみ保存され、外部送信はしません。</footer>
+
+<script>
+const REGIONS = [
+  { id: "en", name: "英語圏（米国）", hl: "en-US", gl: "US", ceid: "US:en" },
+  { id: "fr", name: "フランス語圏", hl: "fr", gl: "FR", ceid: "FR:fr" },
+  { id: "de", name: "ドイツ語圏", hl: "de", gl: "DE", ceid: "DE:de" },
+  { id: "pt", name: "ポルトガル語圏（ブラジル）", hl: "pt-BR", gl: "BR", ceid: "BR:pt-419" },
+  { id: "es", name: "スペイン語圏", hl: "es", gl: "ES", ceid: "ES:es" },
+  { id: "zh", name: "中国語圏（台湾）", hl: "zh-TW", gl: "TW", ceid: "TW:zh-Hant" },
+  { id: "ko", name: "韓国語圏", hl: "ko", gl: "KR", ceid: "KR:ko" }
+];
+const grid = document.getElementById("grid");
+const keywordEl = document.getElementById("keyword");
+let state = { keyword: "", cards: {} };
+
+function storageKey() { return "wws:" + (state.keyword || ""); }
+function save() { try { localStorage.setItem(storageKey(), JSON.stringify(state.cards)); } catch (e) {} }
+function load() {
+  try { state.cards = JSON.parse(localStorage.getItem(storageKey()) || "{}"); } catch (e) { state.cards = {}; }
+}
+function newsUrl(region, q) {
+  return "https://news.google.com/search?q=" + encodeURIComponent(q) +
+    "&hl=" + region.hl + "&gl=" + region.gl + "&ceid=" + region.ceid;
+}
+function render() {
+  grid.innerHTML = "";
+  REGIONS.forEach(r => {
+    const c = state.cards[r.id] || { local: "", words: "", view: "", temp: "中" };
+    const card = document.createElement("div");
+    card.className = "card";
+    card.innerHTML =
+      "<h2>" + r.name + "</h2>" +
+      '<label>現地語キーワード<input type="text" data-f="local" placeholder="翻訳語を入力"></label>' +
+      '<a class="newslink" target="_blank" rel="noopener">この言語圏のニュースを開く →</a>' +
+      '<label>頻出ワード・特徴語<textarea data-f="words" placeholder="拾った言葉を並べる"></textarea></label>' +
+      '<label>捉え方・論点<textarea data-f="view" placeholder="何が問題とされているか"></textarea></label>' +
+      '<label>温度感（関心の強さ）<select data-f="temp"><option>高</option><option>中</option><option>低</option></select></label>';
+    const link = card.querySelector(".newslink");
+    const updateLink = () => {
+      const q = (state.cards[r.id]?.local || "").trim() || state.keyword;
+      link.href = newsUrl(r, q);
+    };
+    card.querySelectorAll("[data-f]").forEach(el => {
+      const f = el.getAttribute("data-f");
+      el.value = c[f] ?? "";
+      el.addEventListener("input", () => {
+        state.cards[r.id] = state.cards[r.id] || { local: "", words: "", view: "", temp: "中" };
+        state.cards[r.id][f] = el.value;
+        save(); updateLink();
+      });
+    });
+    updateLink();
+    grid.appendChild(card);
+  });
+}
+function buildSummary() {
+  let out = "# WWSスキャン：" + state.keyword + "\n\n";
+  REGIONS.forEach(r => {
+    const c = state.cards[r.id];
+    if (!c || (!c.words && !c.view && !c.local)) return;
+    out += "## " + r.name + "（温度感：" + (c.temp || "中") + "）\n";
+    if (c.local) out += "- 現地語：" + c.local + "\n";
+    if (c.words) out += "- 頻出ワード：" + c.words.replace(/\n/g, "、") + "\n";
+    if (c.view) out += "- 捉え方：" + c.view.replace(/\n/g, " ") + "\n";
+    out += "\n";
+  });
+  out += "## 違いの発見\n- （国ごとに注目する言葉・問題の捉え方がどう違うか）\n";
+  return out;
+}
+document.getElementById("scanBtn").addEventListener("click", () => {
+  state.keyword = keywordEl.value.trim();
+  load(); render();
+});
+document.getElementById("copyBtn").addEventListener("click", async () => {
+  state.keyword = keywordEl.value.trim();
+  const text = buildSummary();
+  try { await navigator.clipboard.writeText(text); alert("まとめをコピーしました"); }
+  catch (e) { prompt("コピーできない場合は手動でコピーしてください", text); }
+});
+document.getElementById("clearBtn").addEventListener("click", () => {
+  if (!confirm("このキーワードの記録を消しますか？")) return;
+  state.keyword = keywordEl.value.trim();
+  try { localStorage.removeItem(storageKey()); } catch (e) {}
+  state.cards = {}; render();
+});
+keywordEl.addEventListener("keydown", e => { if (e.key === "Enter") document.getElementById("scanBtn").click(); });
+render();
+</script>
+</body>
+</html>
