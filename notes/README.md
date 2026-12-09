@@ -19,3 +19,4 @@
 | ai-roles.md | AI会議と役割分担 |
 | chat-notes-method.md | チャットのノート化（方法そのもの） |
 | world-os.md | 創作・世界観OS（第2地層発掘の種） |
+| whiteboard.md | ホワイトボード母艦構想 |
