@@ -1,0 +1,296 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>チャットデフラグ — 話題ごとに分けて、中盤まとめを作る</title>
+<style>
+:root { --bg:#f6f4ef; --card:#fff; --ink:#22252a; --sub:#6b7280; --line:#e2ded4; --accent:#2f6f4f; --accent2:#b4552d; --chip:#eef3f0;}
+* { box-sizing: border-box;}
+body { margin:0; font-family: system-ui, -apple-system, "Hiragino Kaku Gothic ProN", "Noto Sans JP", sans-serif; background:var(--bg); color:var(--ink);}
+header { padding:18px 20px 10px;}
+header h1 { margin:0; font-size:22px; letter-spacing:.04em;}
+header p { margin:6px 0 0; color:var(--sub); font-size:13px;}
+main { padding: 6px 20px 28px; display:grid; grid-template-columns: 1fr 1fr; gap:16px; align-items:start;}
+@media (max-width: 900px) { main { grid-template-columns: 1fr;}}
+section.card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:14px 16px;}
+section.card h2 { margin:0 0 10px; font-size:15px;}
+textarea { width:100%; border:1px solid var(--line); border-radius:8px; padding:10px; font:inherit; font-size:13px; line-height:1.6; resize:vertical;}
+#pasteArea { min-height:180px;}
+.row { display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-top:10px;}
+button { border:1px solid var(--line); background:#fff; border-radius:999px; padding:7px 14px; font:inherit; font-size:13px; cursor:pointer;}
+button.primary { background:var(--accent); border-color:var(--accent); color:#fff;}
+button.warn { color:var(--accent2);}
+button:hover { filter:brightness(.97);}
+.topics { display:flex; gap:6px; flex-wrap:wrap; margin:8px 0;}
+.chip { border:1px solid var(--line); background:var(--chip); border-radius:999px; padding:5px 12px; font-size:12.5px; cursor:pointer;}
+.chip.active { background:var(--accent); color:#fff; border-color:var(--accent);}
+.chip.cnt { opacity:.75; font-size:11px; margin-left:4px;}
+input[type=text] { border:1px solid var(--line); border-radius:8px; padding:7px 10px; font:inherit; font-size:13px;}
+.block { border:1px solid var(--line); border-radius:10px; padding:10px 12px; margin:8px 0; background:#fff; cursor:pointer;}
+.block.selected { outline:2px solid var(--accent);}
+.block.meta { display:flex; gap:8px; align-items:center; font-size:11.5px; color:var(--sub); margin-bottom:6px; flex-wrap:wrap;}
+.block.no { font-weight:700; color:var(--ink);}
+.tag { background:var(--chip); border-radius:6px; padding:1px 8px; font-size:11.5px; color:var(--accent);}
+.tag.none { color:var(--sub);}
+.block pre { margin:0; white-space:pre-wrap; word-break:break-word; font:inherit; font-size:13px; line-height:1.65;}
+.topicGroup h3 { margin:16px 0 4px; font-size:14px; border-left:4px solid var(--accent); padding-left:8px;}
+.topicGroup h3.cnt { color:var(--sub); font-size:12px;}
+#summaryOut { min-height:220px; background:#fbfaf7;}
+.small { font-size:12px; color:var(--sub);}
+.fields label { display:block; font-size:12.5px; color:var(--sub); margin:10px 0 4px;}
+.fields textarea { min-height:56px;}
+.stat { font-size:12.5px; color:var(--sub);}
+</style>
+</head>
+<body>
+<header>
+<h1>チャットデフラグ</h1>
+<p>長いチャットを貼り付けると、話題ごとに区切って整理できます。原文の順序は保ったまま、中盤まとめを作ってコピーし、そのまま会話に戻せます。貼り付けた原文はこのブラウザ内に留め、外部へは送信しません。</p>
+</header>
+<main>
+<div>
+<section class="card">
+<h2>1. チャットを貼り付ける</h2>
+<textarea id="pasteArea" placeholder="ここに長いチャットを貼り付けてください。空行で区切られた塊ごとにブロックになります。"></textarea>
+<div class="row">
+<button class="primary" id="splitBtn">ブロックに分ける</button>
+<button id="sampleBtn">サンプルを読み込む</button>
+<button class="warn" id="clearBtn">全部消す</button>
+<span class="stat" id="statText"></span>
+</div>
+</section>
+
+<section class="card" style="margin-top:16px;">
+<h2>2. 話題に分ける</h2>
+<p class="small">ブロックを選んでから話題チップを押すと、その話題に振り分けられます。話題別表示でも、元の順序は番号で追えます。</p>
+<div class="row" style="margin-top:0;">
+<input type="text" id="newTopic" placeholder="新しい話題の名前" size="22">
+<button id="addTopicBtn">話題を追加</button>
+</div>
+<div class="topics" id="topicChips"></div>
+<div class="row">
+<button id="viewOrderBtn" class="primary">原文順で見る</button>
+<button id="viewTopicBtn">話題別に見る</button>
+</div>
+<div id="blockList"></div>
+</section>
+</div>
+
+<div>
+<section class="card">
+<h2>3. 中盤まとめを作る</h2>
+<p class="small">話題ごとの材料（件数と各ブロックの冒頭）から下書きを組み立てます。決定・未決・次の一手は、あなたの言葉で書き足してください。無い情報を補うことはしません。</p>
+<div class="fields">
+<label>決まったこと</label>
+<textarea id="fDecided" placeholder="この会話で確定したこと"></textarea>
+<label>まだ決まっていないこと</label>
+<textarea id="fOpen" placeholder="未決・保留・判断待ち"></textarea>
+<label>次の一手</label>
+<textarea id="fNext" placeholder="次にやること、誰に渡すか"></textarea>
+</div>
+<div class="row">
+<button class="primary" id="buildSummaryBtn">中盤まとめを組み立てる</button>
+<button id="copySummaryBtn">まとめをコピー</button>
+<button id="copyPromptBtn">要約用プロンプトをコピー</button>
+</div>
+<div class="row"><span class="stat" id="copyStat"></span></div>
+<textarea id="summaryOut" placeholder="ここに中盤まとめが組み上がります。そのまま会話に貼り戻せます。"></textarea>
+</section>
+</div>
+</main>
+
+<script>
+"use strict";
+const LS_KEY = "chatdefrag:v1";
+let state = { topics: [], blocks: [], view: "order", selected: -1, fields: { decided:"", open:"", next:""}};
+
+function save() { try { localStorage.setItem(LS_KEY, JSON.stringify(state));} catch(e) {}}
+function load() {
+try {
+const raw = localStorage.getItem(LS_KEY);
+if (raw) { const s = JSON.parse(raw); if (s && Array.isArray(s.blocks)) state = s;}
+} catch(e) {}
+}
+function esc(s) { return s.replace(/[&<>"']/g, c => ({ "&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;", "'":"&#39;"}[c]));}
+
+function splitText(text) {
+const parts = text.replace(/\r\n/g, "\n").split(/\n\s*\n/).map(s => s.trim()).filter(s => s.length > 0);
+return parts.map((t, i) => ({ no: i + 1, text: t, topic: ""}));
+}
+
+function renderTopics() {
+const wrap = document.getElementById("topicChips");
+const counts = {};
+state.blocks.forEach(b => { counts[b.topic || ""] = (counts[b.topic || ""] || 0) + 1;});
+let html = "";
+state.topics.forEach(t => {
+html += `<button class="chip" data-topic="${esc(t)}">${esc(t)}<span class="cnt">${counts[t] || 0}</span></button>`;
+});
+html += `<button class="chip" data-topic="">未分類<span class="cnt">${counts[""] || 0}</span></button>`;
+wrap.innerHTML = html;
+wrap.querySelectorAll(".chip").forEach(ch => {
+ch.addEventListener("click", () => assignTopic(ch.getAttribute("data-topic")));
+});
+}
+
+function blockHtml(b) {
+const sel = state.blocks.indexOf(b) === state.selected? " selected": "";
+const tag = b.topic? `<span class="tag">${esc(b.topic)}</span>`: `<span class="tag none">未分類</span>`;
+return `<div class="block${sel}" data-idx="${state.blocks.indexOf(b)}"><div class="meta"><span class="no">#${b.no}</span>${tag}</div><pre>${esc(b.text)}</pre></div>`;
+}
+
+function renderBlocks() {
+const list = document.getElementById("blockList");
+if (state.blocks.length === 0) {
+list.innerHTML = `<p class="small">まだブロックがありません。チャットを貼り付けて「ブロックに分ける」を押してください。</p>`;
+return;
+}
+let html = "";
+if (state.view === "order") {
+html = state.blocks.map(blockHtml).join("");
+} else {
+const groups = [];
+state.topics.forEach(t => groups.push([t, state.blocks.filter(b => b.topic === t)]));
+groups.push(["未分類", state.blocks.filter(b =>!b.topic)]);
+groups.forEach(([name, bs]) => {
+if (bs.length === 0) return;
+html += `<div class="topicGroup"><h3>${esc(name)} <span class="cnt">${bs.length}件</span></h3>` + bs.map(blockHtml).join("") + `</div>`;
+});
+}
+list.innerHTML = html;
+list.querySelectorAll(".block").forEach(el => {
+el.addEventListener("click", () => {
+state.selected = parseInt(el.getAttribute("data-idx"), 10);
+renderBlocks();
+});
+});
+document.getElementById("statText").textContent =
+`ブロック ${state.blocks.length} 件 ／ 話題 ${state.topics.length} 件`;
+}
+
+function assignTopic(topic) {
+if (state.selected < 0 ||!state.blocks[state.selected]) {
+document.getElementById("statText").textContent = "先にブロックを選んでください。";
+return;
+}
+state.blocks[state.selected].topic = topic;
+save(); renderTopics(); renderBlocks();
+}
+
+function firstLine(text) {
+const line = text.split("\n").map(s => s.trim()).filter(s => s.length > 0)[0] || "";
+return line.length > 60? line.slice(0, 60) + "…": line;
+}
+
+function buildSummary() {
+const lines = [];
+lines.push("【中盤まとめ】");
+const groups = [];
+state.topics.forEach(t => groups.push([t, state.blocks.filter(b => b.topic === t)]));
+groups.push(["未分類", state.blocks.filter(b =>!b.topic)]);
+groups.forEach(([name, bs]) => {
+if (bs.length === 0) return;
+lines.push("");
+lines.push(`■ ${name}（${bs.length}件）`);
+bs.forEach(b => lines.push(`- #${b.no} ${firstLine(b.text)}`));
+});
+const f = state.fields;
+lines.push("");
+lines.push("■ 決まったこと");
+lines.push(f.decided.trim() || "（未記入）");
+lines.push("");
+lines.push("■ まだ決まっていないこと");
+lines.push(f.open.trim() || "（未記入）");
+lines.push("");
+lines.push("■ 次の一手");
+lines.push(f.next.trim() || "（未記入）");
+return lines.join("\n");
+}
+
+function buildPrompt() {
+const body = state.blocks.map(b => b.text).join("\n\n");
+return [
+"次のチャットを、話題ごとに分けて中盤まとめを作ってください。",
+"約束事：",
+"- 話題が混ざっていても、原文の順序と対応が分かるようにすること",
+"- 決まったこと／まだ決まっていないこと／次の一手を分けること",
+"- 原文に無い情報を推測で補わないこと",
+"",
+"--- チャット原文 ---",
+body
+].join("\n");
+}
+
+const SAMPLE = [
+"ユーザー：ルーターの調子を見てほしい。最近、夜になるとWi-Fiが切れることがある。",
+"Muse：まず再起動と設置場所の確認からですね。電子レンジの近くにありませんか。",
+"ユーザー：そういえば、エアコンの効きも気になってきた。8台あるから、どれから点検すべきか迷う。",
+"Muse：使用頻度の高い順に見るのがおすすめです。台帳に使用率を入れておくと優先順位が付けられます。",
+"ユーザー：ルーターは台所の隣なんだよね。やっぱり場所が悪いのかな。",
+"Muse：可能性はあります。まずは有線でつないだときも切れるかで、回線側かWi-Fi側かを切り分けましょう。",
+"ユーザー：エアコンは台帳を作ってもらったやつに入力すればいいんだっけ。",
+"Muse：はい。型番と設置年が分かれば、交換の見通しまで自動で出ます。"
+].join("\n\n");
+
+function bind() {
+document.getElementById("splitBtn").addEventListener("click", () => {
+const text = document.getElementById("pasteArea").value;
+state.blocks = splitText(text);
+state.selected = -1;
+save(); renderTopics(); renderBlocks();
+});
+document.getElementById("sampleBtn").addEventListener("click", () => {
+document.getElementById("pasteArea").value = SAMPLE;
+state.blocks = splitText(SAMPLE);
+if (state.topics.length === 0) state.topics = ["ルーター・Wi-Fi", "エアコン・設備台帳"];
+state.selected = -1;
+save(); renderTopics(); renderBlocks();
+});
+document.getElementById("clearBtn").addEventListener("click", () => {
+if (!confirm("貼り付けた内容と整理を全部消しますか？")) return;
+state = { topics: [], blocks: [], view: "order", selected: -1, fields: { decided:"", open:"", next:""}};
+document.getElementById("pasteArea").value = "";
+document.getElementById("summaryOut").value = "";
+["fDecided","fOpen","fNext"].forEach(id => document.getElementById(id).value = "");
+save(); renderTopics(); renderBlocks();
+});
+document.getElementById("addTopicBtn").addEventListener("click", () => {
+const inp = document.getElementById("newTopic");
+const name = inp.value.trim();
+if (!name || state.topics.includes(name)) return;
+state.topics.push(name);
+inp.value = "";
+save(); renderTopics(); renderBlocks();
+});
+document.getElementById("viewOrderBtn").addEventListener("click", () => { state.view = "order"; save(); renderBlocks();});
+document.getElementById("viewTopicBtn").addEventListener("click", () => { state.view = "topic"; save(); renderBlocks();});
+["fDecided","fOpen","fNext"].forEach((id, i) => {
+const key = ["decided","open","next"][i];
+const el = document.getElementById(id);
+el.value = state.fields[key] || "";
+el.addEventListener("input", () => { state.fields[key] = el.value; save();});
+});
+document.getElementById("buildSummaryBtn").addEventListener("click", () => {
+document.getElementById("summaryOut").value = buildSummary();
+});
+document.getElementById("copySummaryBtn").addEventListener("click", async () => {
+const out = document.getElementById("summaryOut");
+if (!out.value) out.value = buildSummary();
+try { await navigator.clipboard.writeText(out.value); document.getElementById("copyStat").textContent = "まとめをコピーしました。そのまま会話に貼れます。";}
+catch(e) { out.select(); document.execCommand("copy"); document.getElementById("copyStat").textContent = "まとめをコピーしました。";}
+});
+document.getElementById("copyPromptBtn").addEventListener("click", async () => {
+const p = buildPrompt();
+try { await navigator.clipboard.writeText(p); document.getElementById("copyStat").textContent = "要約用プロンプトをコピーしました。お使いのAIに貼ってください。";}
+catch(e) { document.getElementById("copyStat").textContent = "コピーできませんでした。";}
+});
+}
+
+load();
+bind();
+renderTopics();
+renderBlocks();
+</script>
+</body>
+</html>
